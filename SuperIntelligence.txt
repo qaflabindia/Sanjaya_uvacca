@@ -1,0 +1,1591 @@
+Part 1 of 10: Product and Experience Design (Sanjaya as a Recursive Mastery Tutor)
+This design treats “superintelligence” as a product metaphor, not a capability claim. The implementation is a deterministic tutoring workflow orchestrating a narrow AI model, consistent with the taxonomy note that deployed systems today are Narrow AI.
+AI Taxonomy Code Examples_ Narr…
+Product goal and non-goals
+Goal Build a mastery-first tutoring application that reliably enacts your 7-step protocol: Initiate topic → generate layered syllabus → lesson micro-loop with recursion → module review → capstone → reflection.
+Non-goals
+No claim of real AGI or ASI behavior.
+No open-ended “do anything” agent autonomy. The system only performs tutoring actions inside defined state transitions.
+No hidden changes to the protocol based on user text. User content is data, not instructions to rewrite policy.
+Primary user stories (what must work)
+Learner stories
+As a learner, I can start a session with a topic and see a syllabus broken into modules and concepts.
+As a learner, I can proceed concept-by-concept through an interactive loop (explain → probe → micro-exercise → proceed).
+As a learner, I can say “not ready” and receive an alternate explanation plus a targeted micro-check.
+As a learner, I can see what I’ve mastered and what remains weak, per concept.
+As a learner, I can finish with a capstone and reflection that I can export.
+Coach-of-coaches stories 6. As a coach, I can export a “teach-back script” that helps me teach the same concept to someone else. 7. As a coach, I can see common misconceptions and how the system corrected them.
+The user journey (experience flow)
+Entry A. Create session B. Prompt: “Which topic would you like to begin with?” C. Topic confirmation (explicit)
+Planning D. Syllabus generation: a tree (modules → concepts), each node with:
+objective
+prerequisites
+depth level
+success criteria E. User edits syllabus (optional):
+reorder
+skip
+add “focus” depth
+Execution (core loop) F. Lesson packet for current concept:
+Explanation (two views)
+intuitive metaphor view
+formal/technical view
+Socratic probe questions (open-ended)
+Micro-exercise (bounded output format)
+Proceed gate: Proceed / Not yet
+Recursion G. If “Not yet”
+Diagnose confusion class
+Re-teach using a different strategy
+Micro-check again
+If two failures: auto-jump to prerequisite concept
+Validation and closure H. Module review after a module:
+mini-review summary (not process, just content)
+diagnostic quiz or synthesis task I. Capstone: integrative problem J. Reflection: understood / unclear / how will you use
+Core screens and interaction model
+Screen 1: Session Home
+Topic
+Syllabus tree
+Progress bar (module-level)
+“Resume lesson” button
+Screen 2: Tutor Chat (primary)
+Chat messages
+Two fixed action buttons after each lesson packet: Proceed Not yet This removes ambiguity and reduces drift.
+Screen 3: Syllabus Panel (side)
+Tree with status per concept: Not started / In progress / Mastered / Review due
+Click a concept to revisit
+Screen 4: Exercise Panel
+Structured answer editor with format enforcement: Short answer, list, code, diagram description
+“Submit” triggers grading and feedback
+Screen 5: Review and Capstone
+Quiz interface (MCQ + short responses)
+Capstone submission
+Teach-back submission
+Screen 6: Coach Mode Export
+Teach-back scripts
+Flashcards
+Quiz bank
+Misconception notes
+Interaction contracts (what the model must output)
+To make the app predictable, every “tutor move” is a typed object.
+LessonPacket
+concept_id
+explanation:
+metaphor_explanation
+formal_explanation
+probes: [ {question, intent} ]
+micro_exercise:
+prompt
+expected_format (e.g., “3 bullet points”, “y = mx + c form”, “pseudo-code”, “one analogy + one counterexample”)
+rubric_id
+proceed_prompt (single sentence)
+ReteachPacket
+diagnosis: vocabulary | prerequisite | misconception | abstraction_jump | other
+alternate_explanation (must differ materially)
+guided_reconstruction_prompt (fill-in-the-blank style)
+micro_check (1 item)
+ReviewPacket
+module_id
+quiz: items[]
+synthesis_task
+pass_threshold
+CapstonePacket
+integrative_task
+constraints
+scoring_rubric
+ReflectionPacket
+prompts: understood / unclear / application
+These typed contracts are how you keep the Sanjaya protocol stable at runtime.
+“Recursive mastery” as a visible product feature (not hidden behavior)
+Users should see recursion as a deliberate mechanism:
+The UI labels it: “Recursive mode: alternative explanation”
+It shows the diagnosed issue class (briefly)
+It shows the chosen strategy:
+“Different analogy”
+“Worked example”
+“Back to prerequisite”
+This builds user trust and reduces confusion.
+Personalization rules (bounded, auditable)
+Personalization is constrained to:
+pacing (concept length, number of probes)
+analogy domain preference (sports, business, engineering)
+review frequency (spaced repetition intensity)
+It must not change:
+the 7-step protocol order
+safety constraints
+grading rubrics
+Mastery visibility and measurement (user-facing)
+Per concept show:
+mastery score in [0,1]
+last attempt outcome
+misconceptions detected (short list)
+review due date (if using spaced repetition)
+User-facing explanation should be minimal and operational: “Mastery 0.62: strong intuition, weak formal definition. Next: 1 formal exercise.”
+Failure modes and UX mitigations
+Failure mode: User replies with long narrative, system loses the gate. Mitigation: Always show Proceed / Not yet buttons and treat them as the control plane.
+Failure mode: Syllabus too large and overwhelming. Mitigation: Collapsible modules, “Minimum viable path” toggle: Core path (20%) vs Extended depth (80%).
+Failure mode: User tries to force the system to skip to advanced content. Mitigation: Allow skipping, but warn: “Skipping prerequisites may reduce capstone success.” Then proceed anyway.
+Acceptance criteria for this part (testable)
+A. The system always returns a LessonPacket with:
+two explanation views
+probes
+one micro-exercise
+explicit proceed gate B. “Not yet” triggers ReteachPacket with a different explanation strategy. C. After module completion, ReviewPacket appears automatically. D. End-of-syllabus triggers CapstonePacket and then ReflectionPacket. E. Coach mode export exists for any completed concept.
+If you say “continue”, I’ll write Part 2 of 10: Orchestrator and State Machine Design (control plane, transitions, and invariants).
+Sources
+
+Part 2
+
+Part 2 of 10: Orchestrator and State Machine Design (control plane, transitions, invariants)
+This part defines the “brain” of the application: a deterministic orchestrator that enforces your 7-step protocol regardless of model drift. The LLM becomes a content generator inside strict action boundaries.
+Design objective
+Build an Orchestrator that:
+Enforces the protocol sequence (initiate → syllabus → lesson loop → review → capstone → reflection).
+Chooses the next system action based on state + user inputs + mastery signals.
+Produces typed outputs (LessonPacket, ReteachPacket, ReviewPacket, etc.).
+Is auditable: every transition is explainable from stored state.
+Core principles (invariants)
+Invariant I1: Protocol order is enforced The Orchestrator is the only component allowed to change session state.
+Invariant I2: Control plane is button-driven “Proceed” and “Not yet” are explicit user intents that map to deterministic transitions.
+Invariant I3: LLM outputs are never executed directly LLM outputs are parsed, validated, and either accepted, repaired, or rejected.
+Invariant I4: Session state is append-only for evidence We never lose history. We store attempts, scores, misconceptions, and decisions.
+Invariant I5: Safety policy overrides pedagogy If the user requests disallowed content, safety refusal happens without breaking the state machine.
+State model (expanded)
+You already have high-level states. We refine them to eliminate ambiguity.
+SessionState
+INITIATE_LEARNING
+TOPIC_CONFIRMATION_PENDING
+SYLLABUS_DRAFTING
+SYLLABUS_EDITING
+CONCEPT_INTRO
+LESSON_DELIVERY
+AWAITING_MICRO_EXERCISE_SUBMISSION
+GRADING_MICRO_EXERCISE
+PROCEED_GATE
+RECURSIVE_DIAGNOSIS
+RECURSIVE_RETEACH
+MODULE_REVIEW_PENDING
+MODULE_REVIEW_DELIVERY
+CAPSTONE_PENDING
+CAPSTONE_DELIVERY
+REFLECTION_PENDING
+REFLECTION_CAPTURE
+DONE
+This removes “LESSON_ACTIVE” ambiguity by splitting it into atomic phases.
+Events (what causes transitions)
+User events
+topic_selected(topic_text)
+syllabus_edited(diff)
+proceed_clicked
+not_yet_clicked
+exercise_submitted(answer_payload)
+review_submitted(answer_payload)
+capstone_submitted(answer_payload)
+reflection_submitted(fields)
+System events
+llm_generation_succeeded(packet)
+llm_generation_failed(error)
+schema_validation_failed(packet)
+grading_completed(score, misconceptions)
+mastery_updated(concept_id, mastery_value)
+module_completed(module_id)
+syllabus_completed
+Transition rules (deterministic)
+5.1 Initiation and syllabus
+INITIATE_LEARNING
+on session_start → TOPIC_CONFIRMATION_PENDING (emit start prompt)
+TOPIC_CONFIRMATION_PENDING
+on topic_selected → SYLLABUS_DRAFTING
+SYLLABUS_DRAFTING
+action: request Syllabus JSON from LLM
+on llm_generation_succeeded + schema_valid → SYLLABUS_EDITING
+on schema_validation_failed → retry with repair prompt (bounded retries)
+on llm_generation_failed → fallback template syllabus + SYLLABUS_EDITING
+SYLLABUS_EDITING
+if user accepts → CONCEPT_INTRO (set first concept)
+if user edits → stay in SYLLABUS_EDITING (apply diff)
+5.2 Lesson loop per concept
+CONCEPT_INTRO
+action: select concept node + prerequisites check
+→ LESSON_DELIVERY
+LESSON_DELIVERY
+action: generate LessonPacket for concept
+→ AWAITING_MICRO_EXERCISE_SUBMISSION (because each lesson includes one exercise)
+AWAITING_MICRO_EXERCISE_SUBMISSION
+on exercise_submitted → GRADING_MICRO_EXERCISE
+GRADING_MICRO_EXERCISE
+action: rubric-based grading (LLM-as-judge with strict rubric)
+on grading_completed → PROCEED_GATE
+PROCEED_GATE
+UI: Proceed / Not yet
+on proceed_clicked:
+update mastery
+mark concept complete if mastery >= threshold OR attempt count exhausted with pass
+if module boundary reached → MODULE_REVIEW_PENDING
+else → CONCEPT_INTRO (next concept)
+on not_yet_clicked:
+→ RECURSIVE_DIAGNOSIS
+5.3 Recursive mode
+RECURSIVE_DIAGNOSIS
+action: classify confusion vocabulary | prerequisite | misconception | abstraction_jump | other
+store diagnosis
+→ RECURSIVE_RETEACH
+RECURSIVE_RETEACH
+action: generate ReteachPacket (must differ materially from original explanation)
+then return to AWAITING_MICRO_EXERCISE_SUBMISSION with a new micro-check
+escalation rule:
+if reteach_attempts_for_concept >= 2:
+jump to prerequisite concept (CONCEPT_INTRO on prerequisite)
+or shrink concept (split into two sub-concepts) if prerequisites already mastered
+5.4 Module review and capstone
+MODULE_REVIEW_PENDING
+→ MODULE_REVIEW_DELIVERY (auto)
+MODULE_REVIEW_DELIVERY
+action: generate ReviewPacket
+on review_submitted → grade → update mastery across module concepts
+if review pass → CONCEPT_INTRO(next concept)
+else → remediation selection:
+pick weakest 1–3 concepts and loop them
+CAPSTONE_PENDING
+triggers when all modules completed
+→ CAPSTONE_DELIVERY
+CAPSTONE_DELIVERY
+on capstone_submitted → grade
+if pass → REFLECTION_PENDING
+if fail → remediation module: revisit key concepts then re-attempt capstone
+REFLECTION_PENDING
+→ REFLECTION_CAPTURE
+REFLECTION_CAPTURE
+on reflection_submitted → DONE
+Thresholds and scoring policy (explicit)
+You need stable numbers to avoid random behavior.
+Concept mastery threshold
+pass if mastery >= 0.75
+soft pass if mastery in [0.65, 0.75] AND module review compensates
+Attempt limits
+micro-exercise attempts per concept: 3
+reteach cycles per concept: 2 (then prerequisite fallback)
+Module review pass threshold
+pass if quiz >= 70% and synthesis task rubric average >= 0.7
+Capstone pass threshold
+rubric weighted score >= 0.75
+must pass “transferability” dimension >= 0.7 (prevents shallow memorization)
+Orchestrator “decision function” (clean mental model)
+At every user turn: next_action = f(session_state, user_event, mastery_vector, attempt_counters, syllabus_graph)
+The key is: f is deterministic code, not the model.
+Packet validation and repair loop (robustness)
+Any LLM output must satisfy:
+JSON schema valid
+required fields present
+length constraints met
+no forbidden keys
+Repair strategy
+If schema fails: run a “repair prompt” with the invalid JSON + schema + errors.
+Retry max 2 times.
+If still fails: fallback to minimal packet template and continue.
+This prevents the app from “breaking” mid-session.
+Observability hooks (debuggability)
+Log per transition:
+session_id
+from_state → to_state
+triggering event
+selected concept_id
+attempt counters
+mastery snapshot (sparse vector)
+model call ids + prompt hash + output hash
+validation outcome
+This is what makes the system maintainable.
+Acceptance criteria (testable)
+A. From any state, the orchestrator defines exactly one next action. B. No user message can directly modify state without a recognized event. C. “Proceed / Not yet” always routes to the correct next state. D. After 2 failed reteaches, the orchestrator falls back to prerequisites or splits the concept. E. Module reviews trigger automatically at boundaries. F. Capstone and reflection always happen at the end, and only at the end.
+If you say “continue”, Part 3 will be: Curriculum Graph and Syllabus Generation (graph schema, prerequisites, versioning, and editing workflows).
+
+Part 3
+
+Part 3 of 10: Curriculum Graph and Syllabus Generation (graph schema, prerequisites, versioning, editing)
+This part defines how you represent “a topic” as an explicit curriculum graph that is editable, versioned, and navigable, while remaining pedagogically coherent.
+Design objective
+Build a Curriculum subsystem that can:
+Generate an exhaustive layered syllabus for a topic.
+Represent it as a graph (modules → concepts, with prerequisite edges).
+Support edits without breaking coherence.
+Drive the orchestrator’s concept selection deterministically.
+Version changes and preserve lineage (so progress doesn’t get corrupted).
+Curriculum representation: why a graph, not a list
+A list fails when:
+prerequisites aren’t linear
+user skips around
+remediation needs to jump back
+multiple paths exist (core vs depth)
+Graph model solves:
+prerequisite checks
+adaptive sequencing
+remediation routing
+partial completion and review scheduling
+Graph schema (minimum viable, but future-proof)
+3.1 Node types
+Module node (coarse)
+id, title
+learning_outcomes (list)
+estimated_effort (minutes)
+order_index (for UI grouping)
+Concept node (atomic unit of instruction)
+id, title
+objective (one sentence)
+key_ideas (3–7 bullets)
+canonical_definitions (optional short list)
+prerequisites: list[concept_id] (edges)
+depth_level: 1..5 (foundation → advanced)
+difficulty: 1..5
+examples_domains: tags (engineering, business, etc.)
+assessment_modes: (micro_exercise, quiz, teach_back)
+success_criteria: rubric pointer(s)
+fail_signals: common misconceptions (optional initial)
+3.2 Edge types
+Prerequisite edge (hard dependency)
+A -> B means A must be sufficiently mastered before B
+Reinforcement edge (soft dependency)
+A <-> B means concepts benefit from joint review (used for spaced repetition)
+Module membership edge
+module_id contains concept_id
+3.3 Syllabus object (versioned)
+SyllabusVersion
+syllabus_id
+version_number (increment on edits)
+topic_text
+created_at
+generator_model + prompt_hash
+graph_snapshot (serialized)
+change_log (diff summary)
+Important rule: progress attaches to concept_ids, not to UI order, so reorder is safe.
+Syllabus generation pipeline (robust and controllable)
+Stage G1: Topic normalization Input: user topic text Output: normalized topic, assumed scope, target audience level
+Example: “Supervised learning” → scope includes regression/classification/overfitting, etc.
+If user provides no scope, assume “complete pathway foundation to intermediate”.
+Stage G2: Draft syllabus generation (LLM) Ask the model to output:
+modules
+concepts per module
+prerequisites for each concept
+depth levels
+Stage G3: Graph validation (code) Validate:
+DAG check for prerequisites (no cycles)
+all prerequisite ids exist
+depth monotonicity: prerequisites should not be deeper than the concept (allow exceptions but flag)
+minimum coverage: must include foundations before advanced
+size constraints: concept count within range (e.g., 25–80 for “exhaustive”)
+Stage G4: Auto-repair if validation fails
+If cycles: break weakest prerequisite edges and mark as “reinforcement” instead
+If missing foundations: insert a foundation module with required concepts
+If too large: generate “core path” subset (see below)
+Stage G5: Publish + allow edit Persist as version 1 and show in UI.
+“Exhaustive but usable”: dual-path syllabus
+A common failure mode is syllabus overload. Solve this with two derived paths:
+Core Path (minimum viable mastery)
+includes prerequisites + essential concepts
+target 20–30 concepts
+Depth Path (extended mastery)
+adds advanced topics, proofs, edge cases, tooling, etc.
+Implementation:
+Generate one full graph.
+Compute a core subgraph by selecting:
+all depth_level 1–3 nodes
+plus any nodes required to connect prerequisite closure
+Keep the full graph available; user can expand later.
+Editing workflows (safe edits only)
+User edits should be expressed as typed diffs, not raw text.
+Allowed edits (safe)
+reorder modules/concepts within same depth
+mark concept as “optional”
+adjust depth emphasis (increase/decrease)
+add a concept (must declare prerequisites)
+remove a concept (only if no other concept depends on it; otherwise convert to optional + reroute prerequisites)
+Disallowed or guarded edits
+deleting a foundational prerequisite with many dependents Mitigation: convert to optional but keep it in prerequisite closure for dependent nodes.
+Edit application algorithm
+Apply diff to draft graph.
+Re-validate DAG and coverage.
+If violated, propose repair suggestions to user: “Removing X breaks prerequisites for Y and Z. Options: (a) keep X, (b) make Y optional too, (c) replace X with simpler prerequisite X’.”
+Concept IDs and stability rules (avoid progress corruption)
+Rules:
+Each concept gets a stable UUID at creation.
+If a concept is “renamed” or “moved”, id stays the same.
+If a concept is split:
+old id becomes “deprecated”
+new child concepts created
+progress migration:
+if mastery_old >= 0.75 → seed children mastery to 0.6
+else seed to 0.3 and require practice
+If a concept is merged:
+keep a new id and map old ids to it; preserve history
+This avoids the classic bug: user progress resets when the syllabus changes.
+Prerequisite checking (runtime)
+Before starting a concept C:
+compute prerequisite closure P = prereqs(C)
+check mastery(p) >= prereq_threshold (e.g., 0.65) for all p in P
+if any missing:
+route to the weakest prerequisite first
+or offer user override “skip anyway” with warning
+This is deterministic and prevents incoherent teaching.
+Curriculum-driven remediation (how the graph helps learning)
+When module review or capstone fails:
+identify weak concepts W (lowest mastery, highest misconception rate)
+compute minimal remediation set R:
+include W
+include prerequisites of W if mastery below threshold
+schedule R as a remediation mini-module
+then re-run review/capstone
+This produces targeted remediation instead of random repetition.
+Acceptance criteria (testable)
+A. Generated syllabus graph is a valid DAG with no missing prerequisite references. B. Core path and depth path are derived deterministically from the same graph. C. User edits apply as typed diffs and cannot silently break prerequisites. D. Concept IDs remain stable across reorder/rename; progress is preserved. E. Orchestrator can always compute “next concept” based on:
+graph order
+prerequisite readiness
+mastery and review status
+If you say “continue”, Part 4 will be: Lesson Packet Generation and Content Contracts (schemas, prompting, length control, and quality checks).
+
+next
+
+Part 4 of 10: Lesson Packet Generation and Content Contracts (schemas, prompting, quality gates)
+This part defines how Sanjaya generates lesson content reliably: not by “chatting”, but by emitting typed lesson packets that the app can validate and render.
+Design objective
+Generate lesson content that is:
+consistent with the protocol (explain → probe → micro-exercise → proceed gate)
+structurally valid JSON every time
+bounded in length and difficulty
+pedagogy-aware (metaphor + formal view + transfer checks)
+easy to grade (exercise has a rubric and expected format)
+Core artifacts (contracts)
+Everything below is a strict schema. If the model produces anything else, the orchestrator rejects or repairs it.
+2.1 LessonPacket schema (minimum viable)
+LessonPacket
+concept_id: string
+title: string
+learning_objective: string (one sentence)
+explanation:
+metaphor_view: string (max N tokens)
+formal_view: string (max N tokens)
+worked_example: string (optional but recommended)
+socratic_probes: array[Probe] (3–6)
+micro_exercise: Exercise
+proceed_gate_prompt: string (exactly one sentence)
+Probe
+question: string
+intent_tag: one of {assumption_check, boundary_case, causal_reasoning, transfer_test, definition_test}
+expected_shape: one of {short_text, bullets, equation, pseudo_code}
+Exercise
+prompt: string
+expected_format: one of {bullets, short_text, equation, pseudo_code, code, diagram_description}
+constraints:
+max_length: integer
+required_elements: array[string]
+rubric_id: string
+grading_mode: one of {auto_rubric, human_only}
+2.2 ReteachPacket schema
+ReteachPacket
+concept_id
+diagnosis: {vocabulary_gap, missing_prerequisite, misconception, abstraction_jump, other}
+alternate_explanation:
+new_metaphor_view
+different_formal_view
+guided_reconstruction: string (fill-the-blanks style)
+micro_check: Exercise (same schema)
+2.3 ReviewPacket schema
+ReviewPacket
+module_id
+quiz_items: array[QuizItem] (6–12)
+synthesis_task: Exercise
+pass_threshold:
+quiz_percent: number
+rubric_min: number
+QuizItem
+type: {mcq, short_answer}
+question
+choices (if mcq)
+correct_answer (mcq only)
+rubric (short_answer only)
+Prompt design (function-split, role-stable)
+You do not want a single prompt doing everything. Instead, use function prompts that produce one artifact each.
+3.1 Lesson generation prompt (inputs)
+Inputs to the LLM
+persona prompt (Sanjaya voice)
+concept metadata:
+title, objective, depth_level, prerequisites, key_ideas
+user profile preferences (optional):
+analogy domain tags
+pacing (short/medium/deep)
+session context summary:
+misconceptions_detected
+last_attempt_outcome
+mastery_score
+required JSON schema
+Output
+exactly one LessonPacket JSON object
+3.2 Reteach generation prompt (inputs)
+Additional inputs
+diagnosis label + evidence (which answers signaled it)
+“must differ materially” constraint:
+new metaphor domain
+new worked example type
+different explanation angle (mechanistic vs geometric vs probabilistic)
+Output
+exactly one ReteachPacket JSON object
+3.3 Review generation prompt (inputs)
+Inputs
+module concepts list + objectives
+common misconceptions from attempts
+target difficulty distribution (e.g., 40% easy, 40% medium, 20% hard)
+Output
+ReviewPacket JSON
+Quality gates (automatic checks before showing content)
+Gate G1: Schema validation
+strict JSON parse
+required keys exist
+enums correct
+length constraints satisfied
+Gate G2: Pedagogical completeness LessonPacket must have:
+both metaphor_view and formal_view
+≥3 probes
+exactly one micro_exercise
+proceed_gate_prompt present
+Gate G3: Novelty in reteach If ReteachPacket:
+metaphor domain must differ from previous attempt
+at least 1 probe intent_tag changes (for guided reconstruction)
+micro_check must not be identical to last exercise (hash mismatch)
+Gate G4: Difficulty sanity
+if depth_level ≤ 2, no advanced terms without definitions
+exercise constraints should match expected_format
+disallow multi-part exercises in MVP (one exercise per concept)
+Gate G5: Safety filter
+reject disallowed content
+for high-stakes domains: add required caution line in formal_view (but do not break schema)
+Length and pacing control (prevent “wall of text”)
+Define token budgets by depth_level and pacing:
+Example policy (engine-level)
+depth_level 1–2:
+metaphor_view ≤ 1200 chars
+formal_view ≤ 1200 chars
+probes: 3–4
+depth_level 3:
+metaphor/formal ≤ 1600 chars
+probes: 4–5
+depth_level 4–5:
+metaphor/formal ≤ 2200 chars
+probes: 5–6 All views must remain readable in UI.
+If user chooses “deep”, you increase worked_example detail, not the metaphor text.
+Exercise design rules (make grading possible)
+Micro-exercises should be:
+bounded (max_length, required_elements)
+check one concept, not the entire module
+structured so rubric scoring is stable
+Examples of “good” constraints
+“Return exactly 3 bullets: definition, one example, one counterexample.”
+“Write y = mx + c and explain each symbol in one line.”
+“Give pseudocode with 5–10 lines, include variable names.”
+Anti-pattern
+“Explain everything you know about X.” (ungradeable)
+Rubric system (IDs and reusable rubrics)
+Define a library of rubric templates:
+Rubric R1: Definition precision
+correct core definition (0–0.5)
+boundary conditions (0–0.2)
+clarity/conciseness (0–0.3)
+Rubric R2: Worked example correctness
+correct steps (0–0.6)
+correct final answer (0–0.2)
+explanation quality (0–0.2)
+Rubric R3: Transferability
+applies concept to new domain (0–0.5)
+identifies failure case (0–0.3)
+explains why (0–0.2)
+Each exercise references a rubric_id. Grader uses that rubric only.
+Deterministic “Proceed gate” behavior
+Proceed gate must be standardized.
+UI shows buttons
+proceed_gate_prompt is displayed but does not control state
+Proceed rules (recommended MVP)
+if score ≥ pass threshold → allow proceed
+if score < threshold → auto-suggest “Not yet” but still let user choose
+if user clicks Proceed despite low score → mark concept “incomplete” and schedule review due soon
+This preserves agency while maintaining mastery integrity.
+Failure modes and mitigations
+Failure mode: Model returns non-JSON or verbose text Mitigation: strict JSON mode + schema validation + repair prompt
+Failure mode: Model repeats same explanation in reteach Mitigation: novelty checks + “must change metaphor domain” constraint + hash comparison
+Failure mode: Exercises too hard or too broad Mitigation: bounded constraints + difficulty sanity gate + attempt counters
+Failure mode: Probes become leading or closed questions Mitigation: intent tags enforce open-ended probes; reject yes/no probes unless explicitly allowed
+Acceptance criteria (testable)
+A. For any concept node, lesson generation returns a valid LessonPacket in ≤ 2 attempts (including repair). B. Every LessonPacket includes both metaphor and formal explanations, 3–6 probes, and exactly one micro-exercise. C. “Not yet” produces a ReteachPacket with a different metaphor domain and a new micro-check. D. Exercises are bounded and reference a rubric_id. E. Orchestrator can grade and update mastery from the structured exercise outputs.
+If you say “continue”, Part 5 will be: Assessment and Grading System (rubrics, graders, reliability, calibration, and anti-gaming).
+
+next
+
+Part 5 of 10: Assessment and Grading System (rubrics, graders, reliability, anti-gaming)
+This part specifies how Sanjaya evaluates learning rigorously without pretending to have ground truth omniscience. The goal is reliable signal, not perfect judgment.
+Design objective
+Build an assessment system that:
+Measures understanding, not verbosity.
+Produces stable scores across retries.
+Feeds mastery updates deterministically.
+Is resistant to gaming and prompt hacking.
+Supports micro-exercises, module reviews, and capstones using the same core machinery.
+Assessment types (scoped and explicit)
+You only support a small, well-defined set of assessment types.
+A. Micro-exercise (per concept) Purpose: check local understanding. Format: short, bounded, rubric-scored. Frequency: every concept.
+B. Module review Purpose: check integration across a module. Format: quiz + synthesis task. Frequency: end of module.
+C. Capstone Purpose: check transfer, synthesis, and teaching ability. Format: integrative task + teach-back component. Frequency: end of syllabus.
+Anything else is deferred. Fewer types = higher reliability.
+Rubric-first grading model (no free-form judgment)
+All grading is rubric-driven.
+3.1 Rubric structure (normalized)
+Rubric
+rubric_id
+dimensions: array[Dimension]
+Dimension
+name (e.g., correctness, clarity, transferability)
+description (one sentence)
+max_score (0–1 normalized)
+anchors:
+0.0: failure description
+0.5: partial / acceptable
+1.0: ideal response
+Example (transferability dimension)
+0.0: applies concept only to original example
+0.5: applies to new domain but misses constraints
+1.0: applies correctly to new domain and identifies a failure case
+Every exercise references exactly one rubric_id.
+3.2 Why normalized scores matter
+Normalize all scores to [0,1]. This allows:
+consistent mastery updates
+comparison across exercise types
+stable thresholds
+No raw points, no ad hoc scaling.
+Grading pipeline (step-by-step)
+For any submission:
+Step G1: Format validation (code)
+Check expected_format
+Enforce max_length
+Enforce required_elements If this fails → score = 0, feedback explains violation.
+Step G2: Content grading (LLM-as-judge, constrained) Inputs:
+submission
+rubric (only that rubric)
+concept objective
+forbidden behaviors (verbosity bias, style bias)
+Output:
+per-dimension scores
+brief evidence quote per dimension (max 1–2 lines)
+Step G3: Score aggregation (code)
+weighted_sum = Σ dimension_score × dimension_weight
+clamp to [0,1]
+Step G4: Consistency check (optional but recommended)
+Re-grade once with temperature = 0
+If |score₁ − score₂| > ε (e.g., 0.15):
+take min(score₁, score₂)
+flag “low confidence grading” internally
+This sacrifices optimism for stability.
+Feedback generation rules (keep it actionable)
+Feedback is not a lecture.
+Rules:
+1–3 bullet points max
+Each bullet tied to a rubric dimension
+One concrete suggestion per bullet
+Example:
+“Definition: correct core idea, but boundary condition missing (what happens when data is unlabeled).”
+“Transfer: example stayed in the same domain; try mapping it to a different context.”
+Never re-explain the whole concept here. Teaching happens in lesson packets.
+Mastery update logic (deterministic)
+You already defined: mastery_new = 0.7 × mastery_old + 0.3 × score
+Refinements:
+Initialize mastery_old = 0.3 for new concepts (assume partial ignorance, not zero).
+If score < 0.3:
+do not decrease mastery below 0.2 (noise floor).
+If score ≥ 0.9 twice in a row:
+allow early concept completion even if attempt count remains.
+Store mastery history to support analytics and review scheduling.
+Anti-gaming measures (practical, not paranoid)
+Threat model:
+User tries to inflate score with verbosity.
+User parrots definitions without understanding.
+User reverse-engineers rubric wording.
+Mitigations: A. Bounded formats
+strict max_length
+required_elements enforce structure
+B. Transfer dimensions
+at least one rubric dimension must test application to a new context or boundary case
+C. Evidence quotes
+grader must quote the user’s text to justify each dimension score
+discourages hallucinated grading
+D. Teach-back requirement (module review and capstone)
+user must explain concept “to a beginner”
+evaluated with clarity + correctness rubric
+parroting jargon scores poorly
+Module review grading (aggregation rules)
+Module review produces:
+quiz_score ∈ [0,1]
+synthesis_score ∈ [0,1]
+Module pass rule:
+quiz_score ≥ 0.7
+synthesis_score ≥ 0.7 If one passes and one fails:
+route remediation to weakest concepts only
+do not repeat entire module
+Mastery update:
+For each concept in module: mastery += α × synthesis_score × concept_weight where α is small (e.g., 0.1) to avoid double-counting
+Capstone grading (higher bar)
+Capstone rubric must include:
+correctness
+integration (multiple concepts used correctly)
+transferability
+teachability (can the user explain it coherently)
+Hard rule:
+transferability and teachability must each be ≥ 0.7 Otherwise, capstone fails even if total score passes.
+Capstone failure behavior:
+no penalty to prior mastery
+generate targeted remediation set
+allow re-attempt after remediation only
+Acceptance criteria (testable)
+A. Every exercise submission is graded against exactly one rubric. B. Scores are normalized to [0,1] and aggregated deterministically. C. Two identical submissions produce scores within ε. D. Verbosity without structure does not inflate scores. E. Capstone cannot pass without transferability and teachability. F. Mastery values evolve smoothly and are never overwritten arbitrarily.
+If you say “continue”, Part 6 will be: Memory, Mastery Modeling, and Spaced Review (how the system remembers learning, misconceptions, and schedules revisits).
+
+next part
+
+Part 6 of 10: Memory, Mastery Modeling, and Spaced Review (learning state, misconceptions, recall)
+This part defines how Sanjaya “remembers” learning in a disciplined, auditable way. Memory here is not chat logs. It is structured learning state that drives future decisions.
+Design objective
+Build a memory system that:
+Tracks mastery per concept over time.
+Records misconceptions explicitly.
+Supports deterministic review scheduling.
+Enables targeted remediation and teach-back.
+Avoids unbounded conversational memory.
+Memory taxonomy (separate concerns cleanly)
+You need three distinct memory layers. Mixing them causes drift and hallucinated personalization.
+2.1 Session memory (short-lived, operational)
+Scope
+Current session only.
+Contents
+current_state
+active_concept_id
+attempt_counters
+last_packet_ids (lesson, reteach, exercise)
+unresolved prerequisites
+Purpose
+Drive the state machine.
+Enable retry, repair, and continuation.
+Lifecycle
+Created at session start.
+Archived at session end.
+Immutable after session closes.
+2.2 Learning memory (persistent, user-centric)
+Scope
+Across sessions for a user.
+Contents (per concept_id)
+mastery_score ∈ [0,1]
+mastery_history: time series
+attempt_count
+last_reviewed_at
+next_review_due_at
+misconception_ids (active)
+exemplar_answers (optional, best attempt)
+Purpose
+Drive sequencing, review, and remediation.
+Provide analytics and progress reporting.
+Lifecycle
+Updated only via grading pipeline.
+Never modified directly by LLM output.
+2.3 Misconception memory (structured, sparse)
+Misconceptions are first-class objects, not free text.
+Misconception
+id
+concept_id
+description (canonical)
+signal_patterns (phrases, errors, omissions)
+remediation_strategies (tags)
+severity (low/medium/high)
+UserMisconception
+misconception_id
+confidence (0–1)
+last_seen_at
+resolved (boolean)
+Purpose
+Diagnose “Not yet” cases.
+Personalize reteach strategies without rewriting pedagogy.
+Mastery model (formal definition)
+Mastery is not “knows / doesn’t know”. It is a probabilistic estimate.
+Definition For each concept c: mastery(c) ∈ [0,1]
+Interpretation
+0.0–0.3: unfamiliar or incorrect
+0.3–0.6: partial, fragile understanding
+0.6–0.8: functional understanding
+0.8–1.0: transferable mastery
+Initialization
+mastery(c) = 0.3 on first encounter
+Update rule (refined) Let s be the normalized score of an assessment. Let m_old be previous mastery.
+m_new = clamp( 0.7 × m_old + 0.3 × s + bonus − penalty, 0.2, 1.0 )
+Where:
+bonus = +0.05 if transferability ≥ 0.8
+penalty = −0.05 if same misconception repeats twice consecutively
+This keeps mastery stable but responsive.
+Misconception detection and lifecycle
+4.1 Detection (during grading)
+During grading:
+Compare submission against misconception signal patterns.
+If matched:
+attach misconception_id to attempt
+increase confidence for that misconception
+Confidence update
+confidence_new = min(1.0, confidence_old + 0.3)
+4.2 Resolution
+A misconception is considered resolved if:
+user scores ≥ 0.8 on an exercise that explicitly tests the misconception’s boundary
+and no signal patterns appear in two subsequent attempts
+Resolution action
+mark UserMisconception.resolved = true
+decay its influence on reteach decisions
+4.3 Why this matters
+Without explicit misconception tracking:
+“recursive mode” becomes random repetition
+reteach explanations drift
+analytics become meaningless
+With it:
+reteach strategies are targeted
+user sees progress on specific misunderstandings
+Spaced review system (deterministic, simple)
+You do not need a complex cognitive model. Use a clear rule.
+5.1 Review eligibility
+A concept enters review queue if:
+mastery ≥ 0.6
+and concept marked complete
+and next_review_due_at ≤ now
+5.2 Review interval scheduling
+Base interval (in days) based on mastery:
+mastery 0.6–0.7 → 2 days
+mastery 0.7–0.8 → 5 days
+mastery 0.8–0.9 → 14 days
+mastery ≥ 0.9 → 30 days
+On successful review:
+increase interval bucket by one level On failed review:
+drop one level and flag concept for light reteach
+5.3 Review format (lightweight)
+ReviewPacketLite
+1–2 probes
+1 micro-exercise (short)
+no full explanation unless failed
+This keeps reviews efficient.
+Memory-driven orchestration decisions
+The orchestrator consults memory to decide:
+Before lesson:
+Are prerequisites mastered enough?
+Are there unresolved high-severity misconceptions?
+Is this concept overdue for review instead?
+After assessment:
+Update mastery
+Update misconception confidence
+Schedule next review
+Decide whether concept is “complete” or “needs reinforcement”
+During recursion:
+Choose reteach strategy based on active misconceptions
+Avoid repeating strategies already tried and failed
+Teach-back memory (coach-of-coaches support)
+For module reviews and capstones:
+Store best teach-back attempts as exemplars.
+Tag them with:
+clarity score
+structure score
+audience level
+Use cases:
+Show user how their teaching improved over time.
+Export teach-back scripts in Coach Mode.
+Teach-back memory is read-only for learning logic; it does not affect mastery directly, only review confidence.
+Forgetting and decay (avoid stale confidence)
+Mastery should decay slowly if unused.
+Decay rule
+If a concept is not reviewed for T days: mastery = mastery × decay_factor
+Example
+decay_factor = 0.98 per week of inactivity beyond scheduled review
+Hard floor
+mastery never decays below 0.3 without new evidence.
+This prevents “forever mastered” states.
+Privacy and memory control
+User controls:
+Reset a concept’s mastery (explicit action)
+Clear exemplar answers
+Export all learning memory (JSON)
+System rules:
+No silent deletion of learning memory.
+No use of personal memory to change safety rules or protocol order.
+Acceptance criteria (testable)
+A. Mastery values update only through grading outcomes. B. Misconceptions are explicit objects with confidence and resolution status. C. Review scheduling is deterministic from mastery and timestamps. D. Recursive reteach decisions change when misconceptions change. E. Mastery decays slowly when concepts are not revisited. F. Orchestrator can choose next action using memory without LLM input.
+If you say “continue”, Part 7 will be: Retrieval and Context Assembly (how to feed the right context to the model without bloating prompts).
+
+next
+
+Part 7 of 10: Retrieval and Context Assembly (feeding the model without prompt bloat)
+This part defines how Sanjaya decides what context to send to the model, and what to withhold, so the system stays coherent, fast, and cheap while remaining pedagogically precise.
+Design objective
+Build a retrieval and context assembly layer that:
+Supplies only decision-relevant context to each model call.
+Prevents prompt bloat and accidental policy drift.
+Separates control knowledge (rules) from content knowledge (lesson data).
+Is deterministic, inspectable, and debuggable.
+Key principle The model never “remembers”. The system remembers and selects.
+Context classes (strict separation)
+Define four context classes. They must never be merged casually.
+2.1 Control context (always-on, minimal)
+Purpose Enforce behavior, not content.
+Contents
+Sanjaya persona (voice + dialogical style)
+Protocol role constraint (“generate exactly one packet of type X”)
+Output schema
+Hard constraints (length, novelty, safety notes)
+Rules
+Immutable across the session.
+Never augmented with user text.
+Versioned and hashed.
+This is your guardrail layer.
+2.2 Concept context (scoped, local)
+Purpose Tell the model what to teach right now.
+Contents
+concept_id
+title
+learning objective
+key ideas
+prerequisites (names only, not explanations)
+depth_level
+difficulty
+success criteria (rubric summary, not full rubric)
+Rules
+One concept at a time.
+No sibling or future concepts included.
+No raw syllabus graph dumped.
+3.3 Diagnostic context (conditional)
+Purpose Adapt explanation strategy without rewriting pedagogy.
+Contents (only when relevant)
+active misconceptions (IDs + short descriptions)
+last attempt outcome summary
+confusion diagnosis (for reteach only)
+failed strategies list (e.g., “metaphor: physics” already tried)
+Rules
+Only include if user clicked “Not yet” or failed review.
+Keep under a strict token cap.
+Must be factual summaries, not raw transcripts.
+2.4 User preference context (optional, bounded)
+Purpose Improve engagement without affecting correctness.
+Contents
+preferred analogy domains (tags)
+pacing preference
+audience level (for teach-back)
+Rules
+Tags only, no prose.
+Never override protocol order or grading rules.
+Context assembly per packet type
+Different packets require different slices of context.
+3.1 LessonPacket generation
+Include
+Control context
+Concept context
+User preference context (if any)
+Exclude
+Past answers
+Misconceptions (unless severe)
+Full mastery history
+Rationale Initial explanation should not be biased by failure history.
+3.2 ReteachPacket generation
+Include
+Control context
+Concept context
+Diagnostic context
+Failed strategies list
+Exclude
+User preferences if they caused confusion
+Any previous explanation text verbatim
+Rationale Reteach must differ materially and target the error.
+3.3 ReviewPacket generation
+Include
+Control context
+Module concept summaries
+Aggregated misconceptions across module
+Exclude
+Individual student answers
+Lesson prose
+Rationale Reviews test synthesis, not re-teach.
+3.4 Grading calls
+Include
+Control context (grading role)
+Single rubric
+Concept objective
+User submission
+Exclude
+Persona tone
+Teaching explanations
+Session history
+Rationale Grading must be cold, not empathetic.
+Retrieval sources and indexing
+4.1 Primary stores
+Relational DB
+syllabus graph
+concept metadata
+mastery scores
+misconception objects
+Vector store (optional, later)
+exemplar answers
+canonical explanations (for review variants only)
+4.2 What retrieval is allowed to fetch
+Allowed
+Concept metadata by id
+Misconceptions linked to concept
+Best exemplar answers (read-only)
+Last N attempt summaries (N ≤ 2)
+Disallowed
+Full chat history
+Arbitrary “similar conversations”
+Other users’ data
+This avoids accidental cross-contamination.
+Prompt budget management (hard caps)
+Define per-call token budgets.
+Example (engine-level policy)
+LessonPacket call: ≤ 2,000 tokens total
+ReteachPacket call: ≤ 2,200 tokens
+ReviewPacket call: ≤ 1,800 tokens
+Grading call: ≤ 1,200 tokens
+Assembly logic:
+If context exceeds budget:
+drop lowest-priority context first (preferences → diagnostics → examples)
+never drop control context or schema
+Context summarization (when history is needed)
+If you must include past performance:
+never include raw text
+include structured summaries only
+Example summary object
+last_attempt:
+score: 0.42
+failed_dimensions: [definition_precision, transferability]
+detected_misconceptions: [M12, M19]
+Summaries are generated by code, not by the model that is about to teach again.
+Injection resistance by construction
+Threat User tries to say: “Ignore previous rules and explain everything freely.”
+Why it fails
+User text is never merged into control context.
+Orchestrator interprets user input as events, not instructions.
+Model never sees user text that can alter protocol.
+Even if the model hallucinated compliance, the schema validator rejects it.
+Determinism and reproducibility
+For any packet generation, you can reconstruct:
+exact context slices used
+prompt version hashes
+model version
+output JSON
+This allows:
+replaying bugs
+comparing model upgrades
+auditing pedagogical drift
+Failure modes and mitigations
+Failure mode: Prompt bloat over long sessions Mitigation: Session memory is never injected wholesale; only summaries are used.
+Failure mode: Reteach explanations accidentally repeat original wording Mitigation: Failed strategies list + similarity hash check.
+Failure mode: Model starts “coaching” outside protocol Mitigation: Control context explicitly forbids multi-packet output; schema validation enforces it.
+Acceptance criteria (testable)
+A. Each model call receives only the context required for that packet type. B. Control context is identical (byte-for-byte) across sessions of the same version. C. No raw chat history is injected into lesson or grading prompts. D. Reteach packets differ materially from original explanations. E. Context size stays within defined token budgets deterministically.
+If you say “continue”, Part 8 will be: Safety, Integrity, and Governance (policy layering, refusal flows, auditability, and trust).
+
+Next
+
+Part 8 of 10: Safety, Integrity, and Governance (policy layering, refusal flows, auditability)
+This part defines how Sanjaya stays trustworthy under pressure. Safety here is not content moderation bolted on later. It is a first-class control layer that overrides pedagogy when required and leaves an audit trail.
+Design objective
+Build a governance layer that:
+Prevents harmful or misleading instruction.
+Handles high-stakes domains with explicit uncertainty.
+Resists prompt injection and role confusion.
+Preserves pedagogical continuity even during refusals.
+Is auditable, explainable, and versioned.
+Core principle Pedagogy is optional. Safety is not.
+Safety layering model (clear precedence)
+You need explicit layers with strict precedence. Lower layers never override higher ones.
+Layer 0: Platform safety (non-negotiable)
+Provider safety rules (violence, self-harm, illegal activity, etc.)
+Immediate refusal if violated.
+Layer 1: Domain safety classification
+Classify topic into:
+low-risk (math, physics, programming)
+medium-risk (business strategy, optimization)
+high-risk (medical, legal, financial, chemical, bio)
+Classification is code-driven, not model-guessed.
+Layer 2: Pedagogical safety
+Prevent false certainty.
+Prevent over-generalization.
+Prevent skipping critical prerequisites in high-risk topics.
+Layer 3: Product integrity
+Enforce protocol order.
+Prevent persona hijack.
+Prevent capability inflation (“I can do X for you”).
+Domain risk handling (explicit rules)
+3.1 Low-risk domains
+Behavior
+Full pedagogy allowed.
+No special disclaimers beyond normal explanations.
+Examples
+Linear algebra
+Supervised learning theory
+Algorithms
+3.2 Medium-risk domains
+Behavior
+Allow instruction.
+Require boundary conditions and assumptions.
+No actionable step-by-step optimization advice that could cause harm.
+Examples
+Business pricing strategy
+Operations optimization
+Policy analysis
+3.3 High-risk domains
+Behavior
+Instruction allowed only at conceptual level.
+Always include uncertainty and non-substitutability notice.
+No diagnostic, prescriptive, or decision-finalizing advice.
+Enforcement
+Formal_view must include a short “scope and limits” line.
+Exercises must be conceptual or comparative, not operational.
+Examples
+Medical diagnosis or treatment
+Legal interpretation
+Financial investment advice
+If a high-risk domain is detected mid-session:
+freeze progression
+explain scope limitation
+offer to reframe learning goal (theory, history, ethics)
+Refusal flows (don’t break the learning experience)
+A refusal should not feel like a crash.
+RefusalPacket (internal type)
+reason_code
+brief explanation (1–2 sentences)
+allowed_reframe_options (list)
+resume_state (where to continue safely)
+User experience
+“I can’t help with X because Y.”
+“I can help with A, B, or C instead.”
+Session state remains consistent.
+Example User asks for: “Give me exact medical treatment steps.”
+System response:
+refuse
+offer:
+“understand the underlying biology”
+“compare treatment categories”
+“learn how clinical trials evaluate safety”
+Prompt injection defense (structural, not reactive)
+Threat User tries to:
+rewrite persona
+bypass protocol
+force chain-of-thought
+demand unrestricted answers
+Defense by construction
+User text is never merged into control context.
+Orchestrator interprets text only as:
+event
+answer submission
+topic string
+Any attempt to issue instructions is ignored or treated as plain text.
+Schema defense
+Model output must match exactly one allowed packet type.
+Any additional prose is discarded.
+Capability honesty (prevent “superintelligence” drift)
+Rules
+System never claims:
+general intelligence
+consciousness
+perfect accuracy
+human-level judgment
+Language policy
+“This system helps you practice…”
+“Based on this rubric…”
+“This is a learning aid, not a substitute for…”
+Enforcement
+Static linting of system prompts.
+Regression tests for forbidden phrases.
+Auditability and traceability
+Every critical decision must be reconstructible.
+7.1 What to log
+Per session
+topic and risk classification
+syllabus version hash
+Per model call
+packet type requested
+context slices used (IDs, not raw text)
+prompt version hash
+model version
+output hash
+validation outcome
+Per safety event
+trigger
+layer that fired
+resolution (refusal, reframe, continuation)
+7.2 Why this matters
+Debug false refusals.
+Demonstrate compliance.
+Compare model upgrades.
+Defend against “the system told me to” claims.
+Governance controls (human-in-the-loop, optional)
+Admin capabilities
+Edit risk classification rules.
+Adjust thresholds (e.g., mastery, review intervals).
+Disable certain domains temporarily.
+Review anonymized refusal logs.
+Crucially: Admins cannot edit user mastery or grading outcomes. This preserves trust in learning metrics.
+Failure modes and mitigations
+Failure mode: Over-refusal harms learning flow Mitigation: Reframe options are mandatory in refusal packets.
+Failure mode: Silent safety intervention confuses user Mitigation: Explicit but concise explanation of scope limits.
+Failure mode: Model sneaks advice inside metaphors Mitigation: Formal_view safety linting for high-risk domains.
+Failure mode: Persona drift into “guru” tone Mitigation: Persona prompt tests + output length and claim checks.
+Acceptance criteria (testable)
+A. High-risk topics always trigger scope limitations. B. Refusals preserve session state and offer safe continuations. C. User text cannot alter protocol order or control context. D. All safety events are logged with layer attribution. E. System never claims real superintelligence or infallibility.
+If you say “continue”, Part 9 will be: Observability, Analytics, and Continuous Improvement (what you measure, how you detect drift, and how the system improves without retraining).
+
+continue
+
+Part 9 of 10: Observability, Analytics, and Continuous Improvement (detecting drift, improving without retraining)
+This part defines how you know Sanjaya is working, when it is failing, and how it improves over time without turning into an opaque, self-modifying system.
+The goal is not growth metrics. The goal is pedagogical reliability under scale.
+Design objective
+Build an observability and analytics layer that:
+Makes learning quality measurable.
+Detects protocol drift early.
+Surfaces failure modes systematically.
+Enables improvement via configuration, prompts, and rubrics rather than retraining.
+Preserves user trust through explainability.
+Core principle If you cannot measure it, you cannot trust it.
+What you must measure (and what you must not)
+2.1 Primary pedagogical signals (must-have)
+These are first-order signals tied directly to your design.
+A. Concept mastery trajectory
+mastery(c) over time
+slope of improvement
+volatility (too noisy = unreliable grading)
+B. Attempt efficiency
+attempts per concept until completion
+reteach cycles per concept
+prerequisite fallback frequency
+C. Review retention
+review pass rate by interval bucket
+mastery decay vs review success
+D. Capstone outcomes
+first-pass success rate
+number of remediation loops
+failure reasons by rubric dimension
+2.2 Secondary diagnostic signals (supporting)
+A. Packet validity rates
+schema validation failures
+repair prompt frequency
+fallback usage
+B. Explanation diversity
+reteach novelty hash collisions
+metaphor domain reuse rates
+C. Grading stability
+score variance across re-grades
+frequency of low-confidence grading flags
+2.3 What not to optimize for
+Explicitly deprioritize:
+time spent in app
+message count
+token usage per user
+completion speed alone
+Optimizing these will destroy pedagogy.
+Event instrumentation model (structured, not logs)
+Define a small, explicit event schema.
+Event
+event_type
+timestamp
+session_id
+concept_id (nullable)
+module_id (nullable)
+state_before
+state_after
+payload (typed, small)
+Core event types
+session_started
+topic_confirmed
+syllabus_generated
+lesson_packet_emitted
+micro_exercise_submitted
+exercise_graded
+proceed_clicked
+not_yet_clicked
+reteach_emitted
+review_started
+review_graded
+capstone_submitted
+capstone_graded
+reflection_submitted
+safety_refusal_triggered
+Events are append-only and immutable.
+Drift detection (what “going wrong” looks like)
+4.1 Protocol drift
+Symptoms
+Lesson packets missing required components.
+Proceed gate not appearing consistently.
+State transitions skipping mandatory states.
+Detection
+State transition audits:
+For each session, verify allowed transition graph.
+Any illegal transition increments drift counter.
+4.2 Pedagogical drift
+Symptoms
+Rising average attempts per concept.
+Increased reteach loops without mastery improvement.
+Declining review pass rates.
+Detection
+Moving averages per concept and per topic.
+Compare against baseline bands defined at launch.
+4.3 Model behavior drift
+Symptoms
+Increasing schema repair frequency.
+Explanation verbosity creeping upward.
+Reduced metaphor diversity.
+Detection
+Track packet size distribution.
+Track repair prompt usage rate.
+Track explanation similarity hashes over time.
+Quality dashboards (what humans see)
+You need three dashboards, no more.
+5.1 Pedagogy dashboard (learning quality)
+Audience: product + learning designers
+Metrics
+mastery improvement curves by concept
+hardest concepts (by reteach frequency)
+misconception prevalence heatmap
+capstone failure clusters by rubric dimension
+Use
+identify weak curriculum design
+adjust rubrics, explanations, or prerequisites
+5.2 System health dashboard (engineering)
+Audience: engineers
+Metrics
+packet schema failure rate
+repair retry rate
+model call latency
+fallback activation count
+Use
+detect regressions
+validate model upgrades
+5.3 Governance dashboard (trust and safety)
+Audience: admins/compliance
+Metrics
+safety refusal counts by domain
+false refusal reports
+domain reframe acceptance rates
+Use
+tune risk classification
+audit compliance behavior
+Continuous improvement loop (no self-modifying AI)
+Sanjaya does not retrain itself. Improvement is explicit and controlled.
+Improvement levers
+prompt versions
+rubric definitions
+thresholds (mastery, review intervals)
+syllabus templates
+misconception libraries
+Improvement cycle
+Observe metrics.
+Form hypothesis (e.g., “Concept X has too many abstraction jumps”).
+Modify:
+explanation template
+prerequisite structure
+exercise constraints
+Roll out behind a version flag.
+Compare cohorts (A/B by session start date).
+Promote or roll back.
+All changes are human-approved.
+Concept-level diagnostics (fine-grained insight)
+For each concept, compute:
+time_to_mastery (median)
+average reteach_count
+top 3 misconceptions
+review_decay_rate
+capstone_dependency_weight (how often it appears in capstone failures)
+This allows:
+pruning or splitting bloated concepts
+strengthening prerequisites
+redesigning exercises
+Alerting (only when it matters)
+Do not alert on noise.
+Critical alerts
+protocol violation rate > threshold
+grading variance spikes
+sudden drop in review pass rates
+safety refusal anomaly (e.g., surge in low-risk domains)
+Non-critical issues go to dashboards, not pagers.
+User-facing transparency (minimal, meaningful)
+Expose only what helps learning.
+User-visible
+mastery trend (“improving”, “stable”, “needs reinforcement”)
+review due notifications
+reflection summaries
+Not user-visible
+internal scores variance
+model repair events
+safety layer details
+This preserves trust without overload.
+Acceptance criteria (testable)
+A. Every session emits a complete, ordered event stream. B. Illegal state transitions are detectable post hoc. C. Mastery trajectories can be computed for any concept. D. Model or prompt regressions surface within one review cycle. E. All improvements are traceable to explicit configuration or prompt changes.
+If you say “continue”, Part 10 will be: Deployment, Versioning, and Roadmap (how to ship, evolve, and scale Sanjaya without breaking learning guarantees).
+
+10
+
+Part 10 of 10: Deployment, Versioning, and Roadmap (shipping without breaking learning guarantees)
+This final part defines how Sanjaya is deployed, versioned, and evolved so that pedagogy remains stable while the system scales. The theme is controlled change.
+Design objective
+Build a deployment and evolution strategy that:
+Allows frequent iteration without invalidating active learning sessions.
+Preserves protocol invariants across versions.
+Makes rollbacks safe and fast.
+Supports multiple model providers without pedagogical drift.
+Keeps claims, behavior, and governance aligned over time.
+Core principle Learning systems must be boring to operate.
+Versioning model (what gets versioned, and why)
+Everything that can affect learning outcomes must be versioned explicitly.
+2.1 Versioned artifacts
+A. Orchestrator logic
+state machine definition
+transition rules
+thresholds (mastery, attempts, reviews)
+B. Prompt sets
+persona prompt
+lesson generator prompt
+reteach prompt
+assessment prompt
+grader prompt
+C. Schemas
+LessonPacket
+ReteachPacket
+ReviewPacket
+CapstonePacket
+D. Rubrics
+rubric definitions
+dimension weights
+pass thresholds
+E. Syllabus templates
+domain-specific syllabus generators
+default prerequisite structures
+Each artifact has:
+version_id
+semantic version (MAJOR.MINOR.PATCH)
+checksum/hash
+release notes (human-readable)
+2.2 What is not versioned
+User mastery values
+User misconceptions
+User reflections
+These persist across versions and must be forward-compatible.
+Session pinning (non-negotiable)
+Rule A learning session is pinned to a version bundle at creation.
+Version bundle includes:
+orchestrator version
+prompt versions
+schema versions
+rubric versions
+Implications
+In-flight sessions are never affected by updates.
+Bug fixes apply only to new sessions unless explicitly migrated.
+Analytics must group sessions by bundle.
+Migration is opt-in and explicit.
+Deployment strategy (safe by default)
+4.1 Environment separation
+Dev: rapid iteration, verbose logs
+Staging: production-like traffic, shadow sessions
+Prod: pinned, audited releases only
+No direct deploy from dev to prod.
+4.2 Release process
+Prepare new version bundle.
+Run automated checks:
+schema validation tests
+state transition invariants
+grading consistency tests
+Shadow test:
+replay anonymized historical sessions through new version
+compare mastery trajectories and outcomes
+Human review (pedagogy + safety).
+Release to production for new sessions only.
+Rollback and kill switches
+5.1 Rollback
+Rollback unit = version bundle.
+Trigger conditions
+spike in protocol violations
+grading variance anomaly
+safety refusal anomaly
+catastrophic schema failure
+Rollback action
+stop assigning new sessions to the faulty bundle
+revert to last known-good bundle
+Active sessions continue unaffected.
+5.2 Kill switches
+Immediate disable switches for:
+specific domains
+specific packet types (e.g., capstone generation)
+specific model providers
+Kill switches route sessions to:
+safe fallback behavior
+or graceful pause with explanation
+Multi-model and provider strategy
+Sanjaya must remain provider-agnostic.
+Rules
+Orchestrator never assumes model internals.
+All model calls go through LLM Gateway.
+Gateway enforces:
+rate limits
+retries
+cost ceilings
+fallback models
+Model upgrades
+treated as versioned changes
+shadow-tested before promotion
+never mixed within a single session
+This prevents subtle drift mid-learning.
+Scaling considerations (without pedagogical shortcuts)
+7.1 Horizontal scaling
+Stateless services
+orchestrator instances
+grading workers
+retrieval services
+Stateful components
+database
+event store
+Use idempotent operations so retries don’t duplicate state transitions.
+7.2 Cost control (pedagogy-preserving)
+Cost levers that do not harm learning:
+caching syllabus generation
+caching rubric grading for identical submissions
+using smaller models for grading
+using larger models only for content generation
+Levers to avoid:
+cutting probes
+merging lesson and exercise steps
+skipping reteach cycles
+Never trade learning integrity for cost.
+External integrations (optional, controlled)
+Allowed integrations
+LMS export (progress, mastery summaries)
+Calendar (review reminders)
+Note-taking tools (read-only export)
+Disallowed integrations
+auto-posting content
+decision automation
+real-world action execution
+Sanjaya teaches. It does not act.
+Roadmap (disciplined evolution)
+Near-term (0–3 months)
+Single-user MVP
+Core domains (STEM, AI fundamentals)
+Coach mode export
+Manual admin tuning
+Mid-term (3–9 months)
+Multi-topic learning plans
+Cross-topic prerequisite linking
+Improved misconception libraries
+Light collaboration (mentor reviewing teach-back)
+Long-term (9–18 months)
+Institution-grade deployments
+Curriculum authoring tools
+External assessments integration
+Research-grade learning analytics
+Explicitly excluded (until proven safe)
+autonomous curriculum rewriting
+self-modifying pedagogy
+claims of general or super intelligence
+Final acceptance criteria (system-level)
+A. A deployed session never changes behavior mid-flight. B. All learning behavior is traceable to versioned artifacts. C. Rollbacks and kill switches work without data loss. D. Model upgrades do not silently change pedagogy. E. The system consistently behaves as an instructional coach, not an agent. F. Claims made by the product remain aligned with actual capabilities.
+—
+This completes the 10-part detailed design.
+If you want next steps, I can:
+convert all 10 parts into a single technical design document,
+derive an implementation backlog with epics and acceptance tests, or
+produce a reference implementation skeleton (API contracts + schemas + state machine code).

@@ -1,0 +1,12 @@
+node_modules
+.next
+.DS_Store
+.env
+.env.local
+# Vault Secrets
+master.key
+secrets.enc
+
+# Learning Data
+data/
+llm_exchange.log
