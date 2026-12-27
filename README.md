@@ -1,5 +1,7 @@
 # Sanjaya Uvacca - The Recursive Mastery Tutor
 
+[![Licence: CC BY-NC 4.0](https://img.shields.io/badge/Licence-CC%20BY--NC%204.0-lightgrey.svg)](https://creativecommons.org/licenses/by-nc/4.0/)
+
 > **"One authoritative brain. Many replaceable clients. Zero protocol drift."**
 
 A deterministic, mastery-first tutoring system implementing a strict 7-step pedagogical protocol with typed contracts, state machine control, and encrypted secret management.
@@ -370,12 +372,6 @@ This is a research prototype implementing a novel pedagogical architecture. Cont
 
 ---
 
-## 📄 License
-
-ISC
-
----
-
 ## 🙏 Acknowledgments
 
 Built on the shoulders of:
@@ -387,3 +383,11 @@ Built on the shoulders of:
 ---
 
 **Status**: ✅ MVP Complete | 🚧 Database Layer In Progress | 📋 Production Roadmap Defined
+
+## Licence
+
+Free for individuals. Commercial use is prohibited.
+
+This work is licensed under [Creative Commons Attribution-NonCommercial 4.0 International](https://creativecommons.org/licenses/by-nc/4.0/) (CC BY-NC 4.0). You may copy, share and adapt it for non-commercial purposes if you give credit. See [LICENSE](LICENSE).
+
+Copies released earlier under ISC stay under ISC.
